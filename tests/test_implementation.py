@@ -203,5 +203,38 @@ class ImplementationTests(unittest.TestCase):
         self.assertEqual(before, path.read_bytes())
         self.assertTrue(list(w.query(self.root, ["alpha"], "impl", "Needle_TOKEN")))
 
+    def test_lazy_segment_filtering_skips_segment_fts_for_unsegmented_hits(self):
+        folder = self.root / "alpha" / "big"
+        folder.mkdir()
+        filler = "abcdefghij" * 40
+        (folder / "scatter.cpp").write_text("needle_X" + filler * 10 + "le_Xyz_tail" + filler * 10 + "\n")
+        (folder / "boundary.cpp").write_text(filler[:1000 - 5] + "needle_Xyz_tail" + filler + "\n")
+        old = (impl.SEGMENT_THRESHOLD, impl.SEGMENT_SIZE, impl.SEGMENT_OVERLAP)
+        impl.SEGMENT_THRESHOLD, impl.SEGMENT_SIZE, impl.SEGMENT_OVERLAP = 500, 1000, 32
+        try:
+            w.build(self.root, "alpha", jobs=1, chunk_bytes=1024)
+        finally:
+            impl.SEGMENT_THRESHOLD, impl.SEGMENT_SIZE, impl.SEGMENT_OVERLAP = old
+
+        queries = []
+        with contextlib.closing(sqlite3.connect(w.ensure_db(self.root, "alpha"))) as db:
+            db.set_trace_callback(queries.append)
+            rows = list(impl.search(db, "Needle_TOKEN", ["src"]))
+            self.assertEqual(1, len(rows))
+            self.assertFalse(any("implementation_segments_fts" in q for q in queries))
+            queries.clear()
+            rows = list(impl.search(db, "needle_Xyz_tail", [""]))
+            self.assertEqual(["big/boundary.cpp"], [row["path"] for row in rows])
+            self.assertTrue(any("implementation_segments_fts" in q for q in queries))
+
+    def test_incremental_line_counting_matches_single_and_multiline_hits(self):
+        path = self.root / "alpha/src/engine.cpp"
+        path.write_text("line1\nrepeat_A\nrepeat_B\nline4\nrepeat_A\nrepeat_B\nrepeat_A\n")
+        w.build(self.root, "alpha", jobs=1)
+        single = list(w.query(self.root, ["alpha"], "impl", "repeat_A"))
+        self.assertEqual([(2, 2), (5, 5), (7, 7)], [(r["line"], r["end_line"]) for r in single])
+        multi = list(w.query(self.root, ["alpha"], "impl", "repeat_A\nrepeat_B"))
+        self.assertEqual([(2, 3), (5, 6)], [(r["line"], r["end_line"]) for r in multi])
+
 if __name__ == "__main__":
     unittest.main()

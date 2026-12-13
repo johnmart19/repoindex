@@ -1,5 +1,6 @@
 """Complete implementation-text storage and bounded offline retrieval."""
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -175,23 +176,30 @@ def body_candidates(db, pattern, prefixes):
     where, params = scope_sql(prefixes)
     match = match_expression(pattern)
     if match:
-        ids = db.execute("SELECT rowid FROM implementation_fts WHERE implementation_fts MATCH ? ORDER BY rowid", (match,))
+        sql = (
+            "SELECT p.body_id, p.path FROM implementation_fts "
+            "CROSS JOIN implementation_paths p ON p.body_id = implementation_fts.rowid "
+            "WHERE implementation_fts MATCH ? AND " + where
+        )
+        rows = db.execute(sql, [match] + params)
     else:
-        ids = db.execute("SELECT id FROM implementation_bodies ORDER BY id")
-    path_sql = "SELECT path FROM implementation_paths WHERE body_id=? AND " + where + " ORDER BY path"
-    segmented = matched = set()
+        sql = "SELECT body_id, path FROM implementation_paths WHERE " + where + " ORDER BY body_id, path"
+        rows = db.execute(sql, params)
+    segmented = set()
+    matched = None
     if match and db.execute("SELECT 1 FROM sqlite_master WHERE name='implementation_segments'").fetchone():
         segmented = {r[0] for r in db.execute("SELECT DISTINCT body_id FROM implementation_segments")}
-        if segmented:
-            matched = {r[0] for r in db.execute(
-                "SELECT DISTINCT body_id FROM implementation_segments WHERE id IN "
-                "(SELECT rowid FROM implementation_segments_fts WHERE implementation_segments_fts MATCH ?)", (match,))}
-    for (body_id,) in ids:
-        if body_id in segmented and body_id not in matched:
-            continue
-        paths = [r[0] for r in db.execute(path_sql, [body_id] + params)]
-        if not paths:
-            continue
+    for body_id, group in itertools.groupby(rows, key=lambda r: r[0]):
+        if body_id in segmented:
+            if matched is None:
+                matched = {r[0] for r in db.execute(
+                    "SELECT DISTINCT body_id FROM implementation_segments WHERE id IN "
+                    "(SELECT rowid FROM implementation_segments_fts WHERE implementation_segments_fts MATCH ?)", (match,))}
+            if body_id not in matched:
+                continue
+        paths = [path for _, path in group]
+        if len(paths) > 1:
+            paths.sort()
         body = db.execute("SELECT body FROM implementation_bodies WHERE id=?", (body_id,)).fetchone()[0]
         if pattern in body:
             yield body, paths
@@ -227,9 +235,12 @@ def search(db, pattern, prefixes, context=0, max_chars=400, collapse=True):
 def matches(body, paths, pattern, context, max_chars):
     path = paths[0]
     offset = body.find(pattern)
+    prev_offset = 0
+    line = 1
     while offset >= 0:
-        line = body.count("\n", 0, offset) + 1
-        end_line = body.count("\n", 0, offset + len(pattern) - 1) + 1
+        line += body.count("\n", prev_offset, offset)
+        prev_offset = offset
+        end_line = line + body.count("\n", offset, offset + len(pattern) - 1)
         text, clipped = excerpt(body, offset, max_chars)
         result = {"path": path, "line": line, "end_line": end_line,
                   "column": offset - body.rfind("\n", 0, offset), "text": text}

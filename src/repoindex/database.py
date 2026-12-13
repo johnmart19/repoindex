@@ -108,17 +108,21 @@ def open_db_required(db_path):
     try:
         uri = Path(db_path).absolute().as_uri() + "?mode=ro"
         db = sqlite3.connect(uri, uri=True)
-        version = db.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-        if version != (SCHEMA_VERSION,):
+        meta = dict(db.execute(
+            "SELECT key, value FROM meta WHERE key IN ('schema_version', 'updated', 'error_count')"
+        ))
+        if meta.get("schema_version") != SCHEMA_VERSION:
             raise ValueError("missing or unsupported schema version")
-        for view in ("vfiles", "vsymbols", "vincludes"):
-            db.execute("SELECT * FROM %s LIMIT 0" % view)
-        if not db.execute("SELECT value FROM meta WHERE key='updated'").fetchone():
+        if db.execute(
+            "SELECT count(*) FROM sqlite_master WHERE type='view' AND name IN ('vfiles', 'vsymbols', 'vincludes')"
+        ).fetchone()[0] != 3:
+            raise ValueError("missing required schema views")
+        if not meta.get("updated"):
             raise ValueError("no completed scan metadata")
-        errors = db.execute("SELECT value FROM meta WHERE key='error_count'").fetchone()
-        if errors and int(errors[0]):
+        errors = meta.get("error_count")
+        if errors and int(errors):
             print("Warning: snapshot has %s scan errors; results are incomplete."
-                  % errors[0], file=sys.stderr)
+                  % errors, file=sys.stderr)
         return db
     except (sqlite3.Error, ValueError, TypeError) as error:
         if db is not None:
