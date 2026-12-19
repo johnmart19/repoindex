@@ -225,6 +225,10 @@ def main(argv=None):
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--scope", help="Named paths from repoindex.json")
     selection.add_argument("--path-prefix", action="append")
+    parser.add_argument("--exclude-prefix", action="append",
+                        help="Exclude workspace-relative path prefix from files/symbol/impl (repeatable)")
+    parser.add_argument("--ext", action="append",
+                        help="Filter files/symbol/impl by file suffix, e.g. --ext .rc or --ext h (repeatable)")
     parser.add_argument("--limit", type=int, default=20, help="Global results/lines (default 20)")
     parser.add_argument("--max-chars", type=int, default=400)
     parser.add_argument("--max-output-bytes", type=int, default=12000)
@@ -257,6 +261,8 @@ def main(argv=None):
             raise ValueError("--regex is for live text only; impl uses exact literals")
         if (args.scope or args.path_prefix is not None) and action not in QUERY_MODES:
             raise ValueError("--scope/--path-prefix apply to query commands, not whole-tree maintenance")
+        if (args.ext or args.exclude_prefix) and action not in {"files", "symbol", "impl"}:
+            raise ValueError("--ext/--exclude-prefix apply to files/symbol/impl queries")
         if action in QUERY_MODES and not args.query:
             raise ValueError("Query or source path required")
         if action not in QUERY_MODES and args.query is not None:
@@ -284,7 +290,7 @@ def main(argv=None):
                 rows = bounded_live()
             else:
                 rows = workspace.query(root, names, action, args.query, args.limit, prefixes, args.context, args.max_chars,
-                                       collapse=not args.expand_copies)
+                                       collapse=not args.expand_copies, exts=args.ext, exclude_prefixes=args.exclude_prefix)
         elif action == "status":
             rows = status(root, names)
         elif action == "scopes":

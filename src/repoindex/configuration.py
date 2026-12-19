@@ -79,6 +79,21 @@ def scopes(root, data):
     return result
 
 
+def normalize_extensions(exts):
+    if not exts:
+        return None
+    result = []
+    for ext in exts:
+        if not isinstance(ext, str) or not ext:
+            raise ValueError("Extension filter must be a nonempty suffix")
+        item = ext.lower() if ext.startswith(".") else "." + ext.lower()
+        if not re.fullmatch(r"\.[a-z0-9+]+", item):
+            raise ValueError("Invalid extension filter: " + ext)
+        if item not in result:
+            result.append(item)
+    return tuple(result)
+
+
 def normalized_path(root, path):
     if not isinstance(path, str) or not path:
         raise ValueError("Expected a nonempty workspace-relative path")

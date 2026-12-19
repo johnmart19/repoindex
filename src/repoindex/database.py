@@ -164,7 +164,7 @@ def prepare_search(con):
                     [("search_schema", "1"), ("search_backend", backend)])
 
 
-def files_sql(db, pattern, prefixes, limit):
+def files_sql(db, pattern, prefixes, limit, exts=None, exclude_prefixes=None):
     """Use optional acceleration only for candidates; keep exact original filters."""
     backend = db.execute("SELECT value FROM meta WHERE key='search_backend'").fetchone()
     table = "search_files" if backend else "vfiles"
@@ -176,6 +176,15 @@ def files_sql(db, pattern, prefixes, limit):
             conds.append("(path=? OR (path>=? AND path<?))")
             params.extend([prefix, prefix + "/", prefix + "0"])
     where = ["(" + " OR ".join(conds) + ")"]
+    for prefix in (exclude_prefixes or ()):
+        if not prefix:
+            where.append("0")
+        else:
+            where.append("NOT (path=? OR (path>=? AND path<?))")
+            params.extend([prefix, prefix + "/", prefix + "0"])
+    if exts:
+        where.append("ext IN (" + ",".join("?" for _ in exts) + ")")
+        params.extend(exts)
     glob = any(char in pattern for char in "*?")
     # Short/common patterns use ordered paths and can stop at LIMIT immediately.
     literal = max(re.split(r"[*?%_\[\]]", pattern), key=len)

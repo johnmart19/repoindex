@@ -236,5 +236,21 @@ class ImplementationTests(unittest.TestCase):
         multi = list(w.query(self.root, ["alpha"], "impl", "repeat_A\nrepeat_B"))
         self.assertEqual([(2, 3), (5, 6)], [(r["line"], r["end_line"]) for r in multi])
 
+    def test_extension_and_exclude_prefix_filters_on_identical_copies(self):
+        folder = self.root / "alpha" / "copy"
+        folder.mkdir()
+        (folder / "engine.cc").write_text(self.body)
+        w.build(self.root, "alpha", jobs=1, chunk_bytes=1024)
+        cc_only = list(w.query(self.root, ["alpha"], "impl", "Needle_TOKEN", exts=["CC"]))
+        self.assertEqual([("alpha/copy/engine.cc", None)], [(r["path"], r.get("copies")) for r in cc_only])
+        no_copy = list(w.query(self.root, ["alpha"], "impl", "Needle_TOKEN", exclude_prefixes=["alpha/copy"]))
+        self.assertEqual([("alpha/src/engine.cpp", None)], [(r["path"], r.get("copies")) for r in no_copy])
+        no_tree = list(w.query(self.root, ["alpha"], "impl", "Needle_TOKEN", exclude_prefixes=["alpha"]))
+        self.assertEqual([], no_tree)
+        files_h = list(w.query(self.root, ["alpha"], "files", "Mode", exts=[".h"]))
+        self.assertEqual(["alpha/src/Mode.h"], [r["path"] for r in files_h])
+        files_none = list(w.query(self.root, ["alpha"], "files", "Mode", exclude_prefixes=["alpha/src"]))
+        self.assertEqual([], files_none)
+
 if __name__ == "__main__":
     unittest.main()

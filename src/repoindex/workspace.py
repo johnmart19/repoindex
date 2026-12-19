@@ -1,11 +1,12 @@
 """Importable multi-tree build/query operations; no CLI parsing or process exits."""
 from contextlib import closing
+import os
 from pathlib import Path
 import sqlite3
 import sys
 import tempfile
 import time
-from .configuration import config, selected, contained, selected_paths, normalized_path
+from .configuration import config, selected, contained, selected_paths, normalized_path, normalize_extensions
 from .bundles import FORMAT, MAX_PART, MAX_RAW_PART, MAX_DB, digest, lock, atomic_json, pack, manifest, cached_db, ensure_db
 from .database import open_db_required, prepare_search, files_sql
 from .scanner import build_index
@@ -19,6 +20,17 @@ def implementation_exclusions(root, tree):
         if item.startswith(tree + "/"):
             prefixes.append(item[len(tree) + 1:])
     return prefixes
+
+
+def local_prefixes(tree, prefixes):
+    local = []
+    for prefix in prefixes:
+        prefix = prefix.replace("\\", "/").strip("/")
+        if prefix == tree:
+            local.append("")
+        elif prefix.startswith(tree + "/"):
+            local.append(prefix[len(tree) + 1:])
+    return local
 
 
 def build(root, tree, jobs=8, chunk_bytes=MAX_RAW_PART):
@@ -41,31 +53,33 @@ def build(root, tree, jobs=8, chunk_bytes=MAX_RAW_PART):
             "chunks": len(result["parts"]), "metadata": result["metadata"]}
 
 
-def query(root, names, mode, pattern, limit=40, prefixes=None, context=0, max_chars=400, collapse=True):
+def query(root, names, mode, pattern, limit=40, prefixes=None, context=0, max_chars=400, collapse=True,
+          exts=None, exclude_prefixes=None):
     """Global limit across selected trees; paths always relative to the workspace.
 
     collapse (default) folds identical copies into one record carrying ``copies``
     and ``other_paths``: same body for impl, same kind/declaration for symbol."""
     if limit < 1 or mode not in ("files", "symbol", "impl"):
         raise ValueError("Positive limit and files/symbol/impl mode required")
+    exts = normalize_extensions(exts)
+    ext_set = set(exts) if exts else None
     names = selected(root, names)
     prefixes = selected_paths(root, config(root), names, prefixes=prefixes)
+    excluded = [normalized_path(root, p) for p in (exclude_prefixes or ())]
     count = 0
     for tree in names:
-        local = []
-        for prefix in prefixes:
-            prefix = prefix.replace("\\", "/").strip("/")
-            if prefix == tree:
-                local.append("")
-            elif prefix.startswith(tree + "/"):
-                local.append(prefix[len(tree) + 1:])
+        local = local_prefixes(tree, prefixes)
         if not local:
+            continue
+        local_excluded = local_prefixes(tree, excluded)
+        if "" in local_excluded:
             continue
         db = open_db_required(str(ensure_db(root, tree)))
         try:
             if mode == "impl":
                 from . import implementations as implementation_index
-                for row in implementation_index.search(db, pattern, local, context, max_chars, collapse):
+                for row in implementation_index.search(db, pattern, local, context, max_chars, collapse,
+                                                       exts=exts, exclude_prefixes=local_excluded):
                     if count == limit:
                         print("More matches exist; narrow the tree/scope or raise --limit.", file=sys.stderr)
                         return
@@ -77,7 +91,8 @@ def query(root, names, mode, pattern, limit=40, prefixes=None, context=0, max_ch
                     yield row
                 continue
             if mode == "files":
-                sql, params = files_sql(db, pattern, local, limit - count + 1)
+                sql, params = files_sql(db, pattern, local, limit - count + 1,
+                                        exts=exts, exclude_prefixes=local_excluded)
             else:
                 conds, params = [], []
                 for prefix in local:
@@ -86,13 +101,19 @@ def query(root, names, mode, pattern, limit=40, prefixes=None, context=0, max_ch
                     else:
                         conds.append("(path=? OR (path>=? AND path<?))")
                         params += [prefix, prefix + "/", prefix + "0"]
-                where = "(" + " OR ".join(conds) + ") AND name=?"
+                where = "(" + " OR ".join(conds) + ")"
+                for prefix in local_excluded:
+                    where += " AND NOT (path=? OR (path>=? AND path<?))"
+                    params += [prefix, prefix + "/", prefix + "0"]
+                where += " AND name=?"
                 params += [pattern]
                 sql = "SELECT DISTINCT path,kind,decl FROM vsymbols WHERE " + where + " ORDER BY path,kind,decl"
-                if not collapse:
+                if not collapse and ext_set is None:
                     sql += " LIMIT ?"
                     params.append(limit - count + 1)
             rows = db.execute(sql, params)
+            if mode == "symbol" and ext_set is not None:
+                rows = (r for r in rows if os.path.splitext(r[0])[1].lower() in ext_set)
             if mode == "symbol" and collapse:
                 groups = {}
                 for path, kind, decl in rows:

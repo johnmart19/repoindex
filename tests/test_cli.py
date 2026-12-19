@@ -72,6 +72,7 @@ class FrontendTests(unittest.TestCase):
         self.assertEqual(1, rows[0]["copies"])
         self.assertEqual(2, len(self.query(["symbol", "UniqueMode", "--tree", "beta", "--expand-copies"])))
 
+    @unittest.skipUnless(shutil.which("rg"), "ripgrep (rg) is not installed")
     def test_text_stops_at_global_limit(self):
         rows = self.query(["text", "needle", "--limit", "1"], json_output=False)
         self.assertEqual(1, len(rows))
@@ -91,6 +92,29 @@ class FrontendTests(unittest.TestCase):
         self.assertEqual(1, len(rows))
         self.assertEqual("beta/core/Impl.cpp", rows[0]["path"])
         self.assertEqual(2, rows[0]["line"])
+
+    def test_ext_and_exclude_prefix_filters(self):
+        rows = [json.loads(line) for line in self.query(["files", "Mode", "--ext", "h"])]
+        self.assertEqual(3, len(rows))
+        rows = [json.loads(line) for line in self.query(["files", "Mode", "--ext", ".cpp"])]
+        self.assertEqual([], rows)
+        rows = [json.loads(line) for line in self.query(["files", "Mode", "--exclude-prefix", "beta/core"])]
+        self.assertEqual(["alpha/drivers/Mode.h", "beta/core-extra/Mode.h"], [r["path"] for r in rows])
+        rows = [json.loads(line) for line in self.query(["impl", "run_body", "--ext", "cpp", "--exclude-prefix", "beta/core-extra"])]
+        self.assertEqual(["alpha/drivers/Impl.cpp", "beta/core/Impl.cpp"], [r["path"] for r in rows])
+        rows = [json.loads(line) for line in self.query(["symbol", "UniqueMode", "--exclude-prefix", "beta/core"])]
+        self.assertEqual(["alpha/drivers/Mode.h", "beta/core-extra/Mode.h"], [r["path"] for r in rows])
+        rows = [json.loads(line) for line in self.query(["symbol", "UniqueMode", "--tree", "beta", "--exclude-prefix", "beta/core"])]
+        self.assertEqual(["beta/core-extra/Mode.h"], [r["path"] for r in rows])
+        rows = [json.loads(line) for line in self.query(["symbol", "UniqueMode", "--ext", ".cpp"])]
+        self.assertEqual([], rows)
+        for bad in (
+            ["source", "beta/core/Impl.cpp", "--ext", ".cpp"],
+            ["status", "--exclude-prefix", "alpha"],
+            ["files", "Mode", "--ext", "../bad"],
+        ):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(2, cli.main(bad + ["--workspace", str(self.root)]))
 
     def test_indexed_source_line_range(self):
         rows = [json.loads(line) for line in self.query(["source", "beta/core/Impl.cpp", "--line", "2", "--limit", "1"])]

@@ -135,7 +135,7 @@ def available(db):
         raise ValueError("No implementation-content index in this snapshot; explicitly run workspace implement or workspace index once")
     return value[0]
 
-def scope_sql(prefixes):
+def scope_sql(prefixes, exclude_prefixes=()):
     clauses, params = [], []
     for prefix in prefixes:
         if not prefix:
@@ -143,7 +143,14 @@ def scope_sql(prefixes):
         else:
             clauses.append("(path=? OR (path>=? AND path<?))")
             params.extend([prefix, prefix + "/", prefix + "0"])
-    return "(" + " OR ".join(clauses) + ")", params
+    sql = "(" + " OR ".join(clauses) + ")"
+    for prefix in exclude_prefixes:
+        if not prefix:
+            sql += " AND 0"
+        else:
+            sql += " AND NOT (path=? OR (path>=? AND path<?))"
+            params.extend([prefix, prefix + "/", prefix + "0"])
+    return sql, params
 
 def match_expression(pattern):
     """AND of distinct overlapping trigrams (detail=none tokens are <=3 codepoints).
@@ -159,22 +166,23 @@ def match_expression(pattern):
         grams = [grams[round(i * step)] for i in range(MAX_TOKENS)]
     return " AND ".join('"' + token.replace('"', '""') + '"' for token in sorted(set(grams)))
 
-def candidates_sql(pattern, prefixes):
+def candidates_sql(pattern, prefixes, exclude_prefixes=()):
     """Schema 1: one candidate row per path."""
-    where, params = scope_sql(prefixes)
+    where, params = scope_sql(prefixes, exclude_prefixes)
     match = match_expression(pattern)
     if match:
         where += " AND id IN (SELECT rowid FROM implementation_fts WHERE implementation_fts MATCH ?)"
         params.append(match)
     return "SELECT id,path FROM implementation_files WHERE " + where + " ORDER BY path", params
 
-def body_candidates(db, pattern, prefixes):
+def body_candidates(db, pattern, prefixes, exts=None, exclude_prefixes=()):
     """Schema 2: (body, in-scope paths) in order of each body's first path.
 
     Scope is checked through the (body_id, path) index before a body is loaded,
     so scoped queries never read or verify out-of-scope documents."""
-    where, params = scope_sql(prefixes)
+    where, params = scope_sql(prefixes, exclude_prefixes)
     match = match_expression(pattern)
+    ext_set = set(exts) if exts else None
     if match:
         sql = (
             "SELECT p.body_id, p.path FROM implementation_fts "
@@ -190,6 +198,12 @@ def body_candidates(db, pattern, prefixes):
     if match and db.execute("SELECT 1 FROM sqlite_master WHERE name='implementation_segments'").fetchone():
         segmented = {r[0] for r in db.execute("SELECT DISTINCT body_id FROM implementation_segments")}
     for body_id, group in itertools.groupby(rows, key=lambda r: r[0]):
+        if ext_set is not None:
+            paths = [path for _, path in group if os.path.splitext(path)[1].lower() in ext_set]
+            if not paths:
+                continue
+        else:
+            paths = None
         if body_id in segmented:
             if matched is None:
                 matched = {r[0] for r in db.execute(
@@ -197,7 +211,8 @@ def body_candidates(db, pattern, prefixes):
                     "(SELECT rowid FROM implementation_segments_fts WHERE implementation_segments_fts MATCH ?)", (match,))}
             if body_id not in matched:
                 continue
-        paths = [path for _, path in group]
+        if paths is None:
+            paths = [path for _, path in group]
         if len(paths) > 1:
             paths.sort()
         body = db.execute("SELECT body FROM implementation_bodies WHERE id=?", (body_id,)).fetchone()[0]
@@ -212,13 +227,16 @@ def excerpt(body, offset, maximum):
     right = min(end, left + maximum)
     return ("…" if left > start else "") + body[left:right] + ("…" if right < end else ""), left > start or right < end
 
-def legacy_candidates(db, pattern, prefixes):
-    sql, params = candidates_sql(pattern, prefixes)
+def legacy_candidates(db, pattern, prefixes, exts=None, exclude_prefixes=()):
+    sql, params = candidates_sql(pattern, prefixes, exclude_prefixes)
+    ext_set = set(exts) if exts else None
     for file_id, path in db.execute(sql, params):
+        if ext_set is not None and os.path.splitext(path)[1].lower() not in ext_set:
+            continue
         body = db.execute("SELECT body FROM implementation_files WHERE id=?", (file_id,)).fetchone()[0]
         yield body, [path]
 
-def search(db, pattern, prefixes, context=0, max_chars=400, collapse=True):
+def search(db, pattern, prefixes, context=0, max_chars=400, collapse=True, exts=None, exclude_prefixes=()):
     """Literal matches; identical file copies collapse into one record with
     ``copies`` (other path count) and ``other_paths`` (first few) unless
     collapse=False, which yields one record per path as before."""
@@ -226,7 +244,8 @@ def search(db, pattern, prefixes, context=0, max_chars=400, collapse=True):
     pattern = normalize(pattern)
     if not pattern or len(pattern) > 4096 or not 0 <= context <= 5 or not 16 <= max_chars <= 2000:
         raise ValueError("Require 1..4096 query characters, context 0..5 and snippet size 16..2000")
-    source = body_candidates(db, pattern, prefixes) if schema == "2" else legacy_candidates(db, pattern, prefixes)
+    source = (body_candidates(db, pattern, prefixes, exts, exclude_prefixes) if schema == "2"
+              else legacy_candidates(db, pattern, prefixes, exts, exclude_prefixes))
     for body, paths in source:
         groups = [paths] if collapse else [[path] for path in paths]
         for group in groups:
