@@ -77,6 +77,7 @@ Preserve regression assertions. Patch the module that owns a dependency in tests
 not an old re-export. Test directory/file launchers and old import routes as well
 as new package imports. A Python 3.8 syntax/metadata floor is not evidence of a
 runtime test on every Python/SQLite version; record the actual tested host.
+GitHub Actions runs both checks on Python 3.8 and 3.14 with ripgrep installed.
 
 Use normal commits. Consumer roots/scopes/benchmarks/evidence remain outside the
 tool. After code moves, test the actual consumer's saved bundles and output caps;

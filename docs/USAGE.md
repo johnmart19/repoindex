@@ -45,7 +45,9 @@ All trees are selected by default. `--tree NAME` is repeatable. Choose either a
 named `--scope` or repeatable `--path-prefix tree/component`; they intersect with
 selected trees. An empty intersection returns no matches. Explicit empty Python tree/prefix lists
 also mean no selection; only `None` selects defaults. Paths normalize repeated
-slashes and `.` segments; `..` is rejected. Results follow configured
+slashes and `.` segments; `..` is rejected. `files`, `symbol` and `impl` also accept
+repeatable `--ext h` (file suffix, with or without the dot) and
+`--exclude-prefix tree/component`. Results follow configured
 tree order, then path order; implementation hits follow starting line order.
 `search` remains an alias for `files`.
 

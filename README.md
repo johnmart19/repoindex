@@ -30,7 +30,8 @@ contains no project-specific paths or queries.
 
 Human-readable output is the default; use `--json` for JSON Lines. Queries default
 to **20 results**, **400-character excerpts** and a **12,000-byte stdout budget**.
-Narrow with `--tree` and either `--scope` or `--path-prefix` before raising limits.
+Narrow with `--tree` and either `--scope` or `--path-prefix` before raising limits;
+`--ext` and `--exclude-prefix` trim results further.
 The Python APIs retain full records. Bodies are complete in storage; display caps
 never remove indexed content.
 
