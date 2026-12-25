@@ -1,58 +1,82 @@
 # repoindex
 
-Standalone, local search for large source workspaces. It indexes paths, heuristic
-C/C++ header declarations/includes, and the complete text of configured source
-files (`.cpp`/`.cc` by default), storing identical copies once.
-Ready SQLite bundles restore automatically; queries never rebuild source indexes.
+Search for C and C++ source trees that are too big to scan every time. It reads them once into SQLite, then finds files, header symbols and code from that index. It runs on your computer, without a server or extra Python packages.
 
-Run the complete directory with Python—no installation, service or model API:
+[Usage](docs/USAGE.md) · [Maintenance](docs/MAINTENANCE.md) · [Storage and guarantees](docs/FORMAT.md) · [Development](docs/DEVELOPMENT.md)
 
-```bash
-cd /path/to/workspace
-python3 /path/to/repoindex workspace status
-python3 /path/to/repoindex workspace files '*Parser*'
-python3 /path/to/repoindex workspace impl 'Parser::parse' --scope core --limit 10
-python3 /path/to/repoindex workspace source platform/src/parser.cpp --line 120 --limit 20
+## Example
+
+A workspace with two small source folders, `app` and `lib`. Where is an enum declared, who uses it, and what does the code do?
+
+```console
+$ repoindex workspace symbol ParserMode
+lib/include/parser.h [enum] enum class ParserMode { Strict, Lenient };
+
+$ repoindex workspace impl 'ParserMode::Strict'
+app/src/main.cpp:4:     Parser parser(ParserMode::Strict);
+
+$ repoindex workspace source lib/src/parser.cpp --line 5 --limit 3
+lib/src/parser.cpp:5-7
+5 | bool Parser::parse(const std::string& text) {
+6 |     if (text.empty()) {
+7 |         return mode_ == ParserMode::Lenient;
 ```
 
-The workspace's `repoindex.json` selects trees, scopes, optional benchmark cases
-and a generated guide. All configured trees are searched by default. The tool
-contains no project-specific paths or queries.
+## Start
 
-| Command | Purpose |
+You need Linux or WSL, Python 3.8+ and SQLite 3.34+ with FTS5. Only `text` needs ripgrep.
+
+1. Get the tool. It runs from its folder:
+
+   ```bash
+   git clone https://github.com/johnmart19/repoindex
+   ```
+
+2. Put `repoindex.json` in the folder above your source trees and name them:
+
+   ```json
+   {"trees": ["app", "lib"]}
+   ```
+
+3. Build the index once, then search from anywhere inside that folder:
+
+   ```bash
+   python3 /path/to/repoindex workspace index
+   python3 /path/to/repoindex workspace files '*parser*'
+   ```
+
+For the short `repoindex` command, run `pipx install /path/to/repoindex`.
+
+The index goes to `index/`, which you can commit and share. `.cache/repoindex/` is a local copy; keep it out of Git.
+
+## Commands
+
+All follow `repoindex workspace`.
+
+| Command | What it does |
 | --- | --- |
-| `files`, `symbol`, `impl`, `source` | Indexed paths, header symbols, body text and line ranges |
-| `text` | Bounded live ripgrep search; requires source files |
-| `scopes`, `status` | Navigation and saved coverage/cache readiness |
-| `restore` | Prewarm ready bundles without scanning sources |
-| `index`, `implement`, `optimize` | Explicit source refresh, body ingestion or query-index upgrade |
-| `verify`, `guide`, `benchmark` | Explicit audits, navigation generation and configured measurements |
+| `files` | Finds paths by part of the name or a glob |
+| `symbol` | Finds a type, macro, function or global in headers by exact name |
+| `impl` | Finds exact text in `.cpp` and `.cc` files |
+| `source` | Prints a few lines of an indexed file |
+| `text` | Searches the live files with ripgrep |
+| `status`, `scopes` | Show what is indexed and the named search areas |
+| `index` | Reads the sources again after they change |
+| `implement`, `optimize` | Update only the code text or the path search |
+| `restore`, `verify` | Unpack or check a saved index |
+| `guide`, `benchmark` | Write a map of the trees, measure query time |
 
-Human-readable output is the default; use `--json` for JSON Lines. Queries default
-to **20 results**, **400-character excerpts** and a **12,000-byte stdout budget**.
-Narrow with `--tree` and either `--scope` or `--path-prefix` before raising limits;
-`--ext` and `--exclude-prefix` trim results further.
-The Python APIs retain full records. Bodies are complete in storage; display caps
-never remove indexed content.
+Narrow a search with `--tree`, `--scope`, `--path-prefix`, `--ext` or `--exclude-prefix`. `--json` prints JSON Lines. Older [single-tree commands](docs/LEGACY.md) still work.
 
-Requirements: Linux/WSL, Python 3.8+, SQLite 3.34+ with FTS5/trigram for ready
-content bundles. Ripgrep is needed only for `text`. No third-party Python packages.
-Keep the tool's Python files together; `python3 repoindex.py workspace …` is an
-equivalent entry point. The complete `src/` directory must be retained.
+## Limits
 
-Read only the documentation needed:
+- The index is a snapshot. Searches never refresh it; run `index` after changes.
+- `impl` matches text, comments included. It does not understand overloads.
+- Header symbols come from simple parsing, so names made by macros are missed.
+- Output stops at 20 results, 400 characters per excerpt and 12,000 bytes. Raise it with `--limit`, `--max-chars` and `--max-output-bytes`.
 
-- [Usage and configuration](docs/USAGE.md)
-- [Maintenance and recovery](docs/MAINTENANCE.md)
-- [Storage and matching guarantees](docs/FORMAT.md)
-- [Advanced single-tree commands](docs/LEGACY.md)
-- [Development, package layout and installation tests](docs/DEVELOPMENT.md)
+A large real use: [references_code](https://github.com/PocoF3Releases/references_code), Android sources with a ready index.
 
-From the tool directory, run `python3 scripts/check.py` for standalone fixtures, documentation budgets and
-link/whitespace checks. It does not access a network, model, device or real source
-workspace. Ready Android bundles are maintained by
-[references_code](https://github.com/PocoF3Releases/references_code).
+## License
 
-Optional installation exposes `repoindex workspace …` and `python3 -m repoindex …`.
-Use `pipx install /path/to/repoindex` for an isolated user installation. Direct
-checkout execution remains available without installation or runtime dependencies.
+[MIT](LICENSE)
